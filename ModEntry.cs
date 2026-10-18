@@ -4,12 +4,13 @@ using Microsoft.Xna.Framework.Graphics;
 using StardewModdingAPI;
 using StardewModdingAPI.Events;
 using StardewValley;
+using StardewValley.Locations;
 using StardewValley.Menus;
+using System;
 using System.Collections.Generic;
 using System.Linq;
-using System;
-using System.Text.RegularExpressions;
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 
 namespace CommunityCenterReminder;
 
@@ -261,6 +262,10 @@ internal sealed class ModEntry : Mod
     /// <summary>Finds the first unfilled active bundle slot that accepts the item.</summary>
     private bool TryFindUnsubmittedRequirement(Item item, out BundleMatch? match)
     {
+
+        //for each item 
+
+        //https://stardewvalleywiki.com/Modding:Bundles
         foreach (KeyValuePair<string, string> entry in Game1.netWorldState.Value.BundleData)
         {
             string[] keyParts = entry.Key.Split('/');
@@ -271,9 +276,21 @@ internal sealed class ModEntry : Mod
             if (fields.Length < 3)
                 continue;
 
+            string area = keyParts[0];
+            
+
+            if (Game1.getLocationFromName("CommunityCenter") is CommunityCenter cc)
+            {
+                int areaID = CommunityCenter.getAreaNumberFromName(area);
+                bool available = cc.shouldNoteAppearInArea(areaID);
+                if (!available)
+                {
+                    continue;
+                }
+            }
             string bundleName = fields[0];
             string[] requirements = fields[2].Split(' ', StringSplitOptions.RemoveEmptyEntries);
-
+            
 
             bool[] submitted = Game1.netWorldState.Value.Bundles.TryGetValue(bundleId, out bool[]? slots)
                 ? slots
@@ -294,6 +311,7 @@ internal sealed class ModEntry : Mod
                 {
                     match = new BundleMatch(bundleName, Quantity, minimumQuality);
                     return true;
+                    string test = area;
                 }
             }
         }
