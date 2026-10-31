@@ -24,7 +24,8 @@ internal sealed class ModEntry : Mod
     private readonly HashSet<string> AlertedItemsToday = new();
 
     /// <summary>The current, unsubmitted Community Center requirements, indexed by qualified item ID.</summary>
-    private readonly Dictionary<string, BundleMatch> NeededItems = new();
+
+    private readonly Dictionary<string, BundleMatch> NeededBundleItems = new();
 
     private bool eventsLoaded = false;
 
@@ -81,7 +82,7 @@ internal sealed class ModEntry : Mod
             prefix: new HarmonyMethod(typeof(ModEntry),nameof(BeforeDrawToolTip))
         );
         eventsLoaded = true;
-        this.RefreshNeededItems();
+        this.FindCurrentNeededItems();//refreshes needed bundle items. do this on load and after submitting to the juminos
     }
 
     private static void BeforeDrawToolTip(Item hoveredItem,ref string hoverText)
@@ -91,7 +92,7 @@ internal sealed class ModEntry : Mod
             return;
         }
 
-        if (Instance.NeededItems.TryGetValue(hoveredItem.QualifiedItemId, out BundleMatch? match) && hoveredItem.Quality >= match.MinimumQuality)
+        if (Instance.NeededBundleItems.TryGetValue(hoveredItem.QualifiedItemId, out BundleMatch? match) && hoveredItem.Quality >= match.MinimumQuality)
         {
             hoverText += "\n\n[Junimo Bundle Item]";
         }
@@ -114,39 +115,15 @@ internal sealed class ModEntry : Mod
                 this.Monitor.Log("Wizard/ Jumino scene not seen yet, cancelling mod");
             }
         }
-        else //events already loaded
-        {
-            this.AlertedItemsToday.Clear();
-            this.RefreshNeededItems();
-        }
-   
 
-    }
+        this.AlertedItemsToday.Clear();
 
-
-
-
-    private void RefreshNeededItems()
-    {
-        //in my inventory, what items are needed?
-        //refreshed on load and every morning, and after submitting an item to the juminos
-        //after adding an item, if it is a jumino item, needed items just adds it (no need to rerun function)
-        //refreshes every day because after we remove an item, we don't necessarily clear it from needed items....what if we did..?
-        NeededItems.Clear();
-        foreach (Item item in Game1.player.Items)
-        {
-            if (item is null || string.IsNullOrWhiteSpace(item.QualifiedItemId))
-                continue;
-            if (this.TryFindUnsubmittedRequirement(item, out BundleMatch? match)){
-                NeededItems.Add(item.QualifiedItemId, match);
-            }
-        }
     }
 
 
     private void OnInventoryChanged(object? sender, InventoryChangedEventArgs e)
     {
-        if (!Context.IsWorldReady || e.Added.Count() == 0)
+        if (!Context.IsWorldReady)
             return;
 
         foreach (Item item in e.Added)
@@ -156,30 +133,27 @@ internal sealed class ModEntry : Mod
             if (string.IsNullOrWhiteSpace(item.QualifiedItemId))
                 continue;
 
-            if (this.TryFindUnsubmittedRequirement(item, out BundleMatch? match) && this.AlertedItemsToday.Add(item.QualifiedItemId))
+            if (item is not null && this.NeededBundleItems.TryGetValue(item.QualifiedItemId, out BundleMatch? match)
+                && this.AlertedItemsToday.Add(item.QualifiedItemId)
+                && item.Quality>=match.MinimumQuality)
             {
-
                 string qualityText = match.MinimumQuality > 0
                     ? $" ({this.GetQualityName(match.MinimumQuality)} or better)"
                     : string.Empty;
-
-
                 Game1.addHUDMessage(new HUDMessage(
                     $"Community Center: {item.DisplayName} is needed for {match.BundleName}{qualityText}!",
                     HUDMessage.newQuest_type
                 ));
-                NeededItems.Add(item.QualifiedItemId, match);
             }
+                
         }
-        foreach (Item item in e.Removed){
-            //if it was fully removed, whether it was into the jumino bundle OR elsewhere, it is no longer our inventoried item
-            NeededItems.Remove(item.QualifiedItemId);
-        }
-        if (Game1.activeClickableMenu is JunimoNoteMenu && e.QuantityChanged.Any())
+        if (Game1.activeClickableMenu is JunimoNoteMenu && (e.Removed.Any()))
         {
             //may be faster just to redo needed items here...
             //we need to redo it because we might haev fulfilled a requirement, meaning it is no longer a needed item
-            this.RefreshNeededItems();
+            this.FindCurrentNeededItems();
+
+         
         }
     }
 
@@ -220,7 +194,7 @@ internal sealed class ModEntry : Mod
         {
             Item? item = inventoryMenu.actualInventory[index];
             if (item is not null
-                && this.NeededItems.TryGetValue(item.QualifiedItemId, out BundleMatch? match)
+                && this.NeededBundleItems.TryGetValue(item.QualifiedItemId, out BundleMatch? match)
                 && item.Quality >= match.MinimumQuality)
             {
                 this.DrawSlotBorder(spriteBatch, inventoryMenu.inventory[index].bounds, Color.Orange, thickness: 5);
@@ -246,7 +220,7 @@ internal sealed class ModEntry : Mod
     private void AppendBundleTooltip(InventoryMenu inventoryMenu, int x, int y)
     {
         Item? item = inventoryMenu.getItemAt(x, y);
-        if (item is null || NeededItems.TryGetValue(item.QualifiedItemId, out BundleMatch? match))
+        if (item is null || NeededBundleItems.TryGetValue(item.QualifiedItemId, out BundleMatch? match))
         {
             return;
         }
@@ -259,6 +233,72 @@ internal sealed class ModEntry : Mod
     }
 
 
+    private void FindCurrentNeededItems()
+    {
+
+        NeededBundleItems.Clear();
+        //https://stardewvalleywiki.com/Modding:Bundles
+        foreach (KeyValuePair<string, string> entry in Game1.netWorldState.Value.BundleData)
+        {
+            string[] keyParts = entry.Key.Split('/');
+            if (keyParts.Length != 2 || !int.TryParse(keyParts[1], out int bundleId))
+                continue;
+
+            string[] fields = entry.Value.Split('/');
+            if (fields.Length < 3)
+                continue;
+
+            string area = keyParts[0];
+
+
+            if (Game1.getLocationFromName("CommunityCenter") is CommunityCenter cc)
+            {
+                int areaID = CommunityCenter.getAreaNumberFromName(area);
+                bool available = cc.shouldNoteAppearInArea(areaID);
+                if (!available)
+                {
+                    continue;
+                }
+            }
+            string bundleName = fields[0];
+            string[] requirements = fields[2].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+
+
+            bool[] submitted = Game1.netWorldState.Value.Bundles.TryGetValue(bundleId, out bool[]? slots)
+                ? slots
+                : Array.Empty<bool>();
+
+            // Requirements are stored as repeating: item ID, count, minimum quality.
+            for (int index = 0; index + 2 < requirements.Length; index += 3)
+            {
+                int slotIndex = index / 3;
+                if (slotIndex < submitted.Length && submitted[slotIndex])
+                    continue;
+
+                string requiredId = requirements[index];
+                if (requiredId == "-1" || !int.TryParse(requirements[index + 2], out int minimumQuality) || !int.TryParse(requirements[index + 1], out int Quantity))
+                    continue;
+
+                BundleMatch item = new BundleMatch(bundleName, Quantity, minimumQuality);
+                string qualifiedId=ItemRegistry.QualifyItemId(requiredId);
+
+                if (!NeededBundleItems.ContainsKey(qualifiedId)){
+                    NeededBundleItems.Add(qualifiedId, item);
+                }
+                else
+                {
+                    //if quality is lower, replace so we notify..
+                    if (item.MinimumQuality < NeededBundleItems[qualifiedId].MinimumQuality)
+                    {
+                        NeededBundleItems[qualifiedId] = item;
+                    }
+
+                }
+               
+
+            }
+        }
+    }
     /// <summary>Finds the first unfilled active bundle slot that accepts the item.</summary>
     private bool TryFindUnsubmittedRequirement(Item item, out BundleMatch? match)
     {
@@ -332,4 +372,5 @@ internal sealed class ModEntry : Mod
     }
 
     private sealed record BundleMatch(string BundleName, int QuantityNeeded, int MinimumQuality);
+    private sealed record BundleItem (int bundleItemID, string BundleName,  int QuantityNeeded, int MinimumQuality);
 }
