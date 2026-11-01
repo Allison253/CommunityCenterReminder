@@ -81,9 +81,25 @@ internal sealed class ModEntry : Mod
             original: AccessTools.Method(typeof(IClickableMenu),nameof(IClickableMenu.drawToolTip)),
             prefix: new HarmonyMethod(typeof(ModEntry),nameof(BeforeDrawToolTip))
         );
+        harmony.Patch(
+            original: AccessTools.Method(
+                typeof(JunimoNoteMenu),
+                "checkIfBundleIsComplete"),
+            postfix: new HarmonyMethod(
+                typeof(JunimoNoteMenuPatch),
+                nameof(JunimoNoteMenuPatch.CheckIfBundleIsComplete_Postfix))
+        );
+
+
+        JunimoNoteMenuPatch.ModInstance = this;
+
+        harmony.PatchAll();
+
         eventsLoaded = true;
         this.FindCurrentNeededItems();//refreshes needed bundle items. do this on load and after submitting to the juminos
     }
+
+   
 
     private static void BeforeDrawToolTip(Item hoveredItem,ref string hoverText)
     {
@@ -146,14 +162,6 @@ internal sealed class ModEntry : Mod
                 ));
             }
                 
-        }
-        if (Game1.activeClickableMenu is JunimoNoteMenu && (e.Removed.Any()))
-        {
-            //may be faster just to redo needed items here...
-            //we need to redo it because we might haev fulfilled a requirement, meaning it is no longer a needed item
-            this.FindCurrentNeededItems();
-
-         
         }
     }
 
@@ -233,7 +241,7 @@ internal sealed class ModEntry : Mod
     }
 
 
-    private void FindCurrentNeededItems()
+    public void FindCurrentNeededItems()
     {
 
         NeededBundleItems.Clear();
