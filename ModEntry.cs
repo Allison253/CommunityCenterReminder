@@ -28,7 +28,7 @@ internal sealed class ModEntry : Mod
     private readonly Dictionary<string, BundleMatch> NeededBundleItems = new();
 
     private bool eventsLoaded = false;
-
+    private Harmony? harmony;
 
     public override void Entry(IModHelper helper)
     {
@@ -37,7 +37,7 @@ internal sealed class ModEntry : Mod
 
         // Only listen for SaveLoaded initially, because Game1.player doesn't exist yet
         helper.Events.GameLoop.SaveLoaded += this.OnSaveLoaded;
-
+        harmony = new(this.ModManifest.UniqueID);
     }
 
     private void OnSaveLoaded(object? sender, SaveLoadedEventArgs e)
@@ -45,30 +45,90 @@ internal sealed class ModEntry : Mod
         // 1. Unsubscribe from events first to prevent duplicate hookups if they return to title and reload
         this.Helper.Events.GameLoop.DayStarted -= this.OnDayStarted;
         this.Helper.Events.Player.InventoryChanged -= this.OnInventoryChanged; //will load in first day start, if relevant
+       
+        harmony?.UnpatchAll();
 
+        eventsLoaded = false;
 
         // 2. Optional: Stop the mod entirely if they went the Joja route
         bool isJojaMember = Game1.player.mailReceived.Contains("JojaMember");
-        
 
+        bool hasCCUnlockMail = Game1.player.mailReceived.Contains("ccDoorUnlock");
+        bool hasSeenCCIntro = Game1.player.eventsSeen.Contains("611439");
+        bool hasSeenWizardIntro = Game1.player.eventsSeen.Contains("112");
+        bool hasCompletedCC = Game1.player.hasCompletedCommunityCenter();
+
+        Monitor.Log("Entering Community Center Reminder");
         if (isJojaMember)
         {
             //if they havent been introduced to the community center yet OR
             //they went the joja route (not sure why they;d have this installed
-            this.Monitor.Log("Community Center Alert Mod Cancelled, player is Joja member");
+            Monitor.Log("Community Center Alert Mod Cancelled, player is Joja member");
             return;
  
         }
+
+        if (hasCompletedCC){
+            Monitor.Log("Community Center Alert Mod Cancelled, player has completed community center modifications");
+            return;
+
+        }
+
+        if (hasCCUnlockMail && hasSeenCCIntro && hasSeenWizardIntro)
+        {
+            loadEvents();
+        }
+        else
+        {
+            load_firstdays_event(); //we are in the first days of a game, load event listener to listen for added quest
+        }
+
+
         this.Helper.Events.GameLoop.DayStarted += this.OnDayStarted;
 
 
     }
 
-    private void loadEvents()
+    private void load_firstdays_event()
     {
+        //if player is just starting and htecommunity center has not been loaded yet, load only the event lsitener for new quest added (look for 26)
+        //once 26 is added, we load all other events!!
+        if (harmony == null) return;
+
+        harmony.Patch(
+            original: AccessTools.Method(
+                typeof(Event),
+                "exitEvent"),
+            postfix: new HarmonyMethod(
+                typeof(EventPatch),
+                nameof(EventPatch.exitEvents_PostFix))
+        );
+        EventPatch.ModInstance = this;
+        harmony.PatchAll();
+    }
+    public void unLoadAllEvents()
+    {
+        //unload all events
+        this.Helper.Events.GameLoop.DayStarted -= this.OnDayStarted;
+        this.Helper.Events.Player.InventoryChanged -= this.OnInventoryChanged; //will load in first day start, if relevant
+
+        //unload harmony
+        harmony?.UnpatchAll(); //no checks for remove or add quest ID anymore, or for adding items to junimo note menu 
+
+        //clear static classes
+        JunimoNoteMenuPatch.ModInstance = null;
+
+        eventsLoaded = false;
+    }
+
+
+    public void loadEvents()
+    {
+        if (eventsLoaded) return;
         
         this.Helper.Events.Player.InventoryChanged += this.OnInventoryChanged;
-        Harmony harmony = new(this.ModManifest.UniqueID);
+
+        if (harmony==null) return;
         harmony.Patch(
             original: AccessTools.Method(typeof(InventoryMenu), nameof(InventoryMenu.draw), new[] { typeof(SpriteBatch) })!,
             postfix: new HarmonyMethod(typeof(ModEntry), nameof(this.AfterInventoryMenuDraw))
@@ -90,9 +150,25 @@ internal sealed class ModEntry : Mod
                 nameof(JunimoNoteMenuPatch.CheckIfBundleIsComplete_Postfix))
         );
 
+        var method = AccessTools.Method(typeof(Farmer), "removeQuest");
+
+        if (method is null)
+        {
+            Monitor.Log("Could not find Farmer.removeQuest!", LogLevel.Error);
+            return;
+        }
+
+        harmony.Patch(
+            original: AccessTools.Method(
+                typeof(Farmer),
+                "removeQuest"),
+            postfix: new HarmonyMethod(
+                typeof(FarmerPatch),
+                nameof(FarmerPatch.removeQuest_Postfix))
+        );
 
         JunimoNoteMenuPatch.ModInstance = this;
-
+        FarmerPatch.ModInstance = this;
         harmony.PatchAll();
 
         eventsLoaded = true;
@@ -115,22 +191,7 @@ internal sealed class ModEntry : Mod
     }
 
     private void OnDayStarted(object? sender, DayStartedEventArgs e)
-
     {
-        if (!eventsLoaded)
-        {
-            bool hasCCUnlockMail = Game1.player.mailReceived.Contains("ccDoorUnlock");
-            bool hasSeenCCIntro = Game1.player.eventsSeen.Contains("611439");
-            bool hasSeenWizardIntro = Game1.player.eventsSeen.Contains("112");
-            if (hasCCUnlockMail && hasSeenCCIntro && hasSeenWizardIntro)
-            {
-                loadEvents();
-            }
-            else
-            {
-                this.Monitor.Log("Wizard/ Jumino scene not seen yet, cancelling mod");
-            }
-        }
 
         this.AlertedItemsToday.Clear();
 
