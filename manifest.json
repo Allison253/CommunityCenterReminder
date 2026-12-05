@@ -1,7 +1,7 @@
 {
   "Name": "Community Center Reminder",
-  "Author": "allis",
-  "Version": "%ProjectVersion%",
+  "Author": "Allison",
+  "Version": "1.0.0",
   "Description": "Alerts you when you acquire an item that still has an unfilled Community Center bundle slot.",
   "UniqueID": "Allis.CommunityCenterReminder",
   "EntryDll": "CommunityCenterReminder.dll",
