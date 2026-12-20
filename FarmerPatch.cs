@@ -20,12 +20,15 @@ namespace CommunityCenterReminder
                 return;
             int questID = Convert.ToInt32(__args[0]);
 
-            //26 is immediately removed after rat problem intro..????//until ..?idk
             if (questID == 26)
             {
                 //this should occur if palyer becomes joja member, or if player finishes community center/
                 ModInstance.Monitor.Log("Removing all events related to Community Center");
                 ModInstance.unLoadAllEvents();
+                Game1.addHUDMessage(new HUDMessage(
+                    $"Community Center item alerts unloaded",
+                    HUDMessage.newQuest_type
+                ));
             }
         }
 
