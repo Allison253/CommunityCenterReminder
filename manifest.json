@@ -5,5 +5,6 @@
   "Description": "Alerts you when you acquire an item that still has an unfilled Community Center bundle slot.",
   "UniqueID": "Allis.CommunityCenterReminder",
   "EntryDll": "CommunityCenterReminder.dll",
-  "MinimumApiVersion": "4.0.0"
+  "MinimumApiVersion": "4.0.0",
+  "UpdateKeys": [ "Nexus:57418" ]
 }
